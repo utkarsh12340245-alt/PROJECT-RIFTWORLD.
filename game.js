@@ -60,11 +60,27 @@ const lamp=new THREE.Mesh(new THREE.SphereGeometry(.1,8,8),accent);lamp.position
 player.position.set(0,0,8);scene.add(player);
 
 const controls=new PointerLockControls(camera,renderer.domElement);
+const isTouchDevice=matchMedia('(pointer: coarse)').matches;
 let started=false,paused=false,firstPerson=false;const keys={};let yaw=0,pitch=0;
+let touchForward=0,touchSide=0,lookPointer=null,lastLookX=0,lastLookY=0,stickPointer=null,stickCenter=null;
+if(isTouchDevice){
+ const touchUI=document.createElement('div');touchUI.id='touch-controls';touchUI.innerHTML='<div id="move-pad"><div id="move-knob"></div></div><div id="look-zone"></div><div id="touch-actions"><button id="touch-camera">CAM</button><button id="touch-use">USE</button></div>';document.body.appendChild(touchUI);
+ const pad=document.querySelector('#move-pad'),knob=document.querySelector('#move-knob'),look=document.querySelector('#look-zone');
+ pad.addEventListener('pointerdown',e=>{stickPointer=e.pointerId;const r=pad.getBoundingClientRect();stickCenter={x:r.left+r.width/2,y:r.top+r.height/2};pad.setPointerCapture(e.pointerId);moveStick(e)});
+ pad.addEventListener('pointermove',e=>{if(e.pointerId===stickPointer)moveStick(e)});
+ function moveStick(e){if(!stickCenter)return;const dx=e.clientX-stickCenter.x,dy=e.clientY-stickCenter.y,len=Math.hypot(dx,dy),max=42,k=Math.min(1,max/(len||1));touchSide=dx*k/max;touchForward=-dy*k/max;knob.style.transform=`translate(${dx*k}px,${dy*k}px)`;}
+ function clearStick(e){if(e.pointerId!==stickPointer)return;stickPointer=null;stickCenter=null;touchForward=touchSide=0;knob.style.transform='translate(0,0)'}
+ pad.addEventListener('pointerup',clearStick);pad.addEventListener('pointercancel',clearStick);
+ look.addEventListener('pointerdown',e=>{lookPointer=e.pointerId;lastLookX=e.clientX;lastLookY=e.clientY;look.setPointerCapture(e.pointerId)});
+ look.addEventListener('pointermove',e=>{if(e.pointerId!==lookPointer)return;yaw-=(e.clientX-lastLookX)*.006;pitch-=(e.clientY-lastLookY)*.004;pitch=Math.max(-1.1,Math.min(1.1,pitch));lastLookX=e.clientX;lastLookY=e.clientY});
+ const clearLook=e=>{if(e.pointerId===lookPointer)lookPointer=null};look.addEventListener('pointerup',clearLook);look.addEventListener('pointercancel',clearLook);
+ document.querySelector('#touch-camera').addEventListener('click',()=>{firstPerson=!firstPerson;cameraLabel.textContent=firstPerson?'FIRST PERSON':'THIRD PERSON';notify('Camera: '+cameraLabel.textContent)});
+ document.querySelector('#touch-use').addEventListener('click',()=>{if(player.position.distanceTo(pod.position)<9)notify('Expedition pod: signal source detected. Mission system coming soon.');else notify('Nothing nearby to interact with.')});
+}
 const title=document.querySelector('#title-screen'),pause=document.querySelector('#pause-screen'),hud=document.querySelector('#hud');
 const cameraLabel=document.querySelector('#camera-mode'),coords=document.querySelector('#coords'),toast=document.querySelector('#toast');
 function notify(t){toast.textContent=t;clearTimeout(notify.timer);notify.timer=setTimeout(()=>toast.textContent='',2300)}
-function begin(){started=true;title.classList.add('hidden');pause.classList.add('hidden');hud.classList.remove('hidden');controls.lock()}
+function begin(){started=true;title.classList.add('hidden');pause.classList.add('hidden');hud.classList.remove('hidden');if(!isTouchDevice)controls.lock();else notify('Touch controls ready — use the pad to move and drag the right side to look.')}
 document.querySelector('#start-button').onclick=begin;
 document.querySelector('#resume-button').onclick=()=>{paused=false;pause.classList.add('hidden');controls.lock()};
 document.querySelector('#restart-button').onclick=()=>{player.position.set(0,0,8);yaw=0;pitch=0;paused=false;pause.classList.add('hidden');controls.lock();notify('Expedition area restarted')};
@@ -76,7 +92,7 @@ addEventListener('mousemove',e=>{if(!controls.isLocked)return;yaw-=e.movementX*.
 function updateCamera(){if(firstPerson){camera.position.copy(player.position).add(new THREE.Vector3(0,2.12,0));camera.rotation.order='YXZ';camera.rotation.set(pitch,yaw,0)}else{const offset=new THREE.Vector3(0,4.2,8.5);offset.applyAxisAngle(new THREE.Vector3(0,1,0),yaw);camera.position.copy(player.position).add(offset);camera.lookAt(player.position.x,player.position.y+1.45,player.position.z)}}
 const clock=new THREE.Clock();
 function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.04);
- if(started&&controls.isLocked){const forward=(keys.KeyW?1:0)-(keys.KeyS?1:0),side=(keys.KeyD?1:0)-(keys.KeyA?1:0);const dir=new THREE.Vector3(side,0,-forward);if(dir.lengthSq()>0){dir.normalize().applyAxisAngle(new THREE.Vector3(0,1,0),yaw);player.position.addScaledVector(dir,dt*8);player.rotation.y=Math.atan2(dir.x,dir.z)}player.position.x=THREE.MathUtils.clamp(player.position.x,-190,190);player.position.z=THREE.MathUtils.clamp(player.position.z,-190,190)}
+ if(started&&(controls.isLocked||isTouchDevice)&&!paused){const forward=Math.max(-1,Math.min(1,(keys.KeyW?1:0)-(keys.KeyS?1:0)+touchForward)),side=Math.max(-1,Math.min(1,(keys.KeyD?1:0)-(keys.KeyA?1:0)+touchSide));const dir=new THREE.Vector3(side,0,-forward);if(dir.lengthSq()>0){dir.normalize().applyAxisAngle(new THREE.Vector3(0,1,0),yaw);player.position.addScaledVector(dir,dt*8);player.rotation.y=Math.atan2(dir.x,dir.z)}player.position.x=THREE.MathUtils.clamp(player.position.x,-190,190);player.position.z=THREE.MathUtils.clamp(player.position.z,-190,190)}
  updateCamera();coords.textContent=`X ${player.position.x.toFixed(0)} · Z ${player.position.z.toFixed(0)}`;renderer.render(scene,camera)}
 animate();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
