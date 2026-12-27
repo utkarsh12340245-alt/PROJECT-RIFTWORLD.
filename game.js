@@ -14,7 +14,7 @@ root.appendChild(renderer.domElement);
 
 scene.add(new THREE.HemisphereLight(0xc8e6dc,0x28372c,1.5));
 const sun=new THREE.DirectionalLight(0xffe6c2,3.1);sun.position.set(-70,100,45);sun.castShadow=true;
-sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-100;sun.shadow.camera.right=100;sun.shadow.camera.top=100;sun.shadow.camera.bottom=-100;sun.shadow.bias=-0.0002;scene.add(sun);
+sun.shadow.mapSize.set(1024,1024);sun.shadow.camera.left=-100;sun.shadow.camera.right=100;sun.shadow.camera.top=100;sun.shadow.camera.bottom=-100;sun.shadow.bias=-0.0002;scene.add(sun);
 const fill=new THREE.DirectionalLight(0x83b9bb,0.75);fill.position.set(60,30,-70);scene.add(fill);
 
 const terrainGeo=new THREE.PlaneGeometry(420,420,150,150);terrainGeo.rotateX(-Math.PI/2);
@@ -57,14 +57,20 @@ const helmet=new THREE.Mesh(new THREE.SphereGeometry(.36,16,12),new THREE.MeshSt
 const visor=new THREE.Mesh(new THREE.SphereGeometry(.27,16,10,0,Math.PI*2,0,Math.PI*.48),new THREE.MeshStandardMaterial({color:0x75c6bd,metalness:.8,roughness:.12,emissive:0x143b39}));visor.position.set(0,2.22,.2);visor.scale.set(1,.7,.6);player.add(visor);
 const pack=new THREE.Mesh(new THREE.BoxGeometry(.55,.75,.28),darkMat);pack.position.set(0,1.45,-.48);player.add(pack);
 const lamp=new THREE.Mesh(new THREE.SphereGeometry(.1,8,8),accent);lamp.position.set(.28,1.65,.35);player.add(lamp);
+const limbMat=new THREE.MeshStandardMaterial({color:0x263632,metalness:.25,roughness:.65});
+function makeLimb(x,y,len){const pivot=new THREE.Group();pivot.position.set(x,y,0);const mesh=new THREE.Mesh(new THREE.CapsuleGeometry(.14,len*.42,4,7),limbMat);mesh.position.y=-len*.38;mesh.castShadow=true;pivot.add(mesh);player.add(pivot);return pivot}
+const armL=makeLimb(-.57,1.72,.78),armR=makeLimb(.57,1.72,.78);
+const legL=makeLimb(-.23,.83,.86),legR=makeLimb(.23,.83,.86);
+const bootMat=new THREE.MeshStandardMaterial({color:0x151e1c,roughness:.9});
+for(const [x,z] of [[-.23,.04],[.23,.04]]){const boot=new THREE.Mesh(new THREE.BoxGeometry(.3,.2,.48),bootMat);boot.position.set(x,.13,z+.12);boot.castShadow=true;player.add(boot)}
 player.position.set(0,0,8);scene.add(player);
 
 const controls=new PointerLockControls(camera,renderer.domElement);
 const isTouchDevice=matchMedia('(pointer: coarse)').matches;
 let started=false,paused=false,firstPerson=false;const keys={};let yaw=0,pitch=0;
-let touchForward=0,touchSide=0,lookPointer=null,lastLookX=0,lastLookY=0,stickPointer=null,stickCenter=null;
+let touchForward=0,touchSide=0,lookPointer=null,lastLookX=0,lastLookY=0,stickPointer=null,stickCenter=null;let sprintHeld=false,jumpQueued=false,verticalVelocity=0,stamina=100,walkCycle=0;
 if(isTouchDevice){
- const touchUI=document.createElement('div');touchUI.id='touch-controls';touchUI.innerHTML='<div id="move-pad"><div id="move-knob"></div></div><div id="look-zone"></div><div id="touch-actions"><button id="touch-camera">CAM</button><button id="touch-use">USE</button></div>';document.body.appendChild(touchUI);
+ const touchUI=document.createElement('div');touchUI.id='touch-controls';touchUI.innerHTML='<div id="move-pad"><div id="move-knob"></div></div><div id="look-zone"></div><div id="touch-actions"><button id="touch-jump">JUMP</button><button id="touch-sprint">RUN</button><button id="touch-camera">CAM</button><button id="touch-use">USE</button></div>';document.body.appendChild(touchUI);
  const pad=document.querySelector('#move-pad'),knob=document.querySelector('#move-knob'),look=document.querySelector('#look-zone');
  pad.addEventListener('pointerdown',e=>{stickPointer=e.pointerId;const r=pad.getBoundingClientRect();stickCenter={x:r.left+r.width/2,y:r.top+r.height/2};pad.setPointerCapture(e.pointerId);moveStick(e)});
  pad.addEventListener('pointermove',e=>{if(e.pointerId===stickPointer)moveStick(e)});
@@ -74,6 +80,8 @@ if(isTouchDevice){
  look.addEventListener('pointerdown',e=>{lookPointer=e.pointerId;lastLookX=e.clientX;lastLookY=e.clientY;look.setPointerCapture(e.pointerId)});
  look.addEventListener('pointermove',e=>{if(e.pointerId!==lookPointer)return;yaw-=(e.clientX-lastLookX)*.006;pitch-=(e.clientY-lastLookY)*.004;pitch=Math.max(-1.1,Math.min(1.1,pitch));lastLookX=e.clientX;lastLookY=e.clientY});
  const clearLook=e=>{if(e.pointerId===lookPointer)lookPointer=null};look.addEventListener('pointerup',clearLook);look.addEventListener('pointercancel',clearLook);
+ const runButton=document.querySelector('#touch-sprint');runButton.addEventListener('pointerdown',e=>{sprintHeld=true;runButton.setPointerCapture(e.pointerId)});['pointerup','pointercancel','lostpointercapture'].forEach(ev=>runButton.addEventListener(ev,()=>sprintHeld=false));
+ document.querySelector('#touch-jump').addEventListener('click',()=>{jumpQueued=true});
  document.querySelector('#touch-camera').addEventListener('click',()=>{firstPerson=!firstPerson;cameraLabel.textContent=firstPerson?'FIRST PERSON':'THIRD PERSON';notify('Camera: '+cameraLabel.textContent)});
  document.querySelector('#touch-use').addEventListener('click',()=>{if(player.position.distanceTo(pod.position)<9)notify('Expedition pod: signal source detected. Mission system coming soon.');else notify('Nothing nearby to interact with.')});
 }
@@ -82,17 +90,28 @@ const cameraLabel=document.querySelector('#camera-mode'),coords=document.querySe
 function notify(t){toast.textContent=t;clearTimeout(notify.timer);notify.timer=setTimeout(()=>toast.textContent='',2300)}
 function begin(){started=true;title.classList.add('hidden');pause.classList.add('hidden');hud.classList.remove('hidden');if(!isTouchDevice)controls.lock();else notify('Touch controls ready — use the pad to move and drag the right side to look.')}
 document.querySelector('#start-button').onclick=begin;
-document.querySelector('#resume-button').onclick=()=>{paused=false;pause.classList.add('hidden');controls.lock()};
-document.querySelector('#restart-button').onclick=()=>{player.position.set(0,0,8);yaw=0;pitch=0;paused=false;pause.classList.add('hidden');controls.lock();notify('Expedition area restarted')};
+document.querySelector('#resume-button').onclick=()=>{paused=false;pause.classList.add('hidden');if(!isTouchDevice)controls.lock()};
+document.querySelector('#restart-button').onclick=()=>{player.position.set(0,0,8);yaw=0;pitch=0;verticalVelocity=0;paused=false;pause.classList.add('hidden');if(!isTouchDevice)controls.lock();notify('Expedition area restarted')};
 controls.addEventListener('lock',()=>{if(started&&!paused)hud.classList.remove('hidden')});
 controls.addEventListener('unlock',()=>{if(started&&!paused){paused=true;pause.classList.remove('hidden')}});
-addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='Escape'&&started&&!paused){paused=true;pause.classList.remove('hidden')}if(e.code==='KeyV'&&started){firstPerson=!firstPerson;cameraLabel.textContent=firstPerson?'FIRST PERSON':'THIRD PERSON';notify('Camera: '+cameraLabel.textContent)}if(e.code==='KeyE'&&started){if(player.position.distanceTo(pod.position)<9)notify('Expedition pod: signal source detected. Mission system coming soon.');else notify('Nothing nearby to interact with.')}});
-addEventListener('keyup',e=>keys[e.code]=false);
+addEventListener('keydown',e=>{keys[e.code]=true;if(e.code==='ShiftLeft'||e.code==='ShiftRight')sprintHeld=true;if(e.code==='Space'&&started)jumpQueued=true;if(e.code==='Escape'&&started&&!paused){paused=true;pause.classList.remove('hidden')}if(e.code==='KeyV'&&started){firstPerson=!firstPerson;cameraLabel.textContent=firstPerson?'FIRST PERSON':'THIRD PERSON';notify('Camera: '+cameraLabel.textContent)}if(e.code==='KeyE'&&started){if(player.position.distanceTo(pod.position)<9)notify('Expedition pod: signal source detected. Mission system coming soon.');else notify('Nothing nearby to interact with.')}});
+addEventListener('keyup',e=>{keys[e.code]=false;if(e.code==='ShiftLeft'||e.code==='ShiftRight')sprintHeld=false});
 addEventListener('mousemove',e=>{if(!controls.isLocked)return;yaw-=e.movementX*.0022;pitch-=e.movementY*.0018;pitch=Math.max(-1.1,Math.min(1.1,pitch))});
 function updateCamera(){if(firstPerson){camera.position.copy(player.position).add(new THREE.Vector3(0,2.12,0));camera.rotation.order='YXZ';camera.rotation.set(pitch,yaw,0)}else{const offset=new THREE.Vector3(0,4.2,8.5);offset.applyAxisAngle(new THREE.Vector3(0,1,0),yaw);camera.position.copy(player.position).add(offset);camera.lookAt(player.position.x,player.position.y+1.45,player.position.z)}}
 const clock=new THREE.Clock();
 function animate(){requestAnimationFrame(animate);const dt=Math.min(clock.getDelta(),.04);
- if(started&&(controls.isLocked||isTouchDevice)&&!paused){const forward=Math.max(-1,Math.min(1,(keys.KeyW?1:0)-(keys.KeyS?1:0)+touchForward)),side=Math.max(-1,Math.min(1,(keys.KeyD?1:0)-(keys.KeyA?1:0)+touchSide));const dir=new THREE.Vector3(side,0,-forward);if(dir.lengthSq()>0){dir.normalize().applyAxisAngle(new THREE.Vector3(0,1,0),yaw);player.position.addScaledVector(dir,dt*8);player.rotation.y=Math.atan2(dir.x,dir.z)}player.position.x=THREE.MathUtils.clamp(player.position.x,-190,190);player.position.z=THREE.MathUtils.clamp(player.position.z,-190,190)}
+ if(started&&(controls.isLocked||isTouchDevice)&&!paused){
+ const forward=Math.max(-1,Math.min(1,(keys.KeyW?1:0)-(keys.KeyS?1:0)+touchForward)),side=Math.max(-1,Math.min(1,(keys.KeyD?1:0)-(keys.KeyA?1:0)+touchSide));
+ const dir=new THREE.Vector3(side,0,-forward),moving=dir.lengthSq()>.01,usingSprint=(sprintHeld||keys.ShiftLeft||keys.ShiftRight)&&moving&&stamina>1;
+ const speed=usingSprint?12:7.2;
+ if(moving){dir.normalize().applyAxisAngle(new THREE.Vector3(0,1,0),yaw);player.position.addScaledVector(dir,dt*speed);player.rotation.y=Math.atan2(dir.x,dir.z);walkCycle+=dt*(usingSprint?13:8)}
+ if(usingSprint)stamina=Math.max(0,stamina-dt*22);else stamina=Math.min(100,stamina+dt*13);
+ if(jumpQueued&&player.position.y<=.001)verticalVelocity=7.2;jumpQueued=false;
+ verticalVelocity-=18*dt;player.position.y=Math.max(0,player.position.y+verticalVelocity*dt);if(player.position.y===0)verticalVelocity=0;
+ const swing=moving?Math.sin(walkCycle)*.58:0;armL.rotation.x=swing;armR.rotation.x=-swing;legL.rotation.x=-swing;legR.rotation.x=swing;
+ player.position.x=THREE.MathUtils.clamp(player.position.x,-190,190);player.position.z=THREE.MathUtils.clamp(player.position.z,-190,190);
+ const bar=document.querySelector('#stamina-fill');if(bar)bar.style.width=stamina+'%';
+}
  updateCamera();coords.textContent=`X ${player.position.x.toFixed(0)} · Z ${player.position.z.toFixed(0)}`;renderer.render(scene,camera)}
 animate();
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
